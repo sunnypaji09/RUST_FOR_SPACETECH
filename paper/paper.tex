@@ -1,0 +1,372 @@
+\documentclass[10pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{mathptmx}
+\renewcommand{\ttdefault}{lmtt}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,graphicx,booktabs,titlesec,caption,listings,xcolor,enumitem,microtype,array}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdfauthor={Kiran Purohit and Claude},pdftitle={Comparing Python, Numba, Julia, C++, Rust, and Go for Optimization Based Algorithms in Rocket Science}}
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thesubsection}{\Alph{subsection}}
+\titleformat{\section}{\centering\bfseries\fontsize{11}{13}\selectfont}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\bfseries}{\thesubsection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{10pt plus 2pt}{4pt}
+\titlespacing*{\subsection}{0pt}{7pt plus 2pt}{2pt}
+\captionsetup{font={bf,small},labelsep=quad,justification=centering}
+\captionsetup[figure]{name=Fig.}
+\setlength{\parindent}{0.2in}
+\setlist{nosep,leftmargin=0.35in}
+\lstset{basicstyle=\ttfamily\footnotesize,frame=tb,framerule=0.4pt,columns=fullflexible,keepspaces=true,showstringspaces=false,aboveskip=2pt,belowskip=2pt}
+\makeatletter\renewcommand{\@biblabel}[1]{[#1]}\makeatother
+\newcommand{\dd}{\mathrm{d}}
+\begin{document}
+\thispagestyle{plain}
+\begin{center}
+{\fontsize{18}{22}\selectfont\bfseries Comparing Python, Numba, Julia, C++, Rust, and Go for Optimization Based Algorithms in Rocket Science\par}
+\vspace{12pt}
+{\fontsize{12}{14}\selectfont Kiran Purohit and Claude\par}
+\end{center}
+\vspace{4pt}
+\begin{list}{}{\leftmargin=0.5in\rightmargin=0.5in}\item\relax\bfseries\hspace*{0.2in}%
+Early rocket design often couples a fast physics model to a population-based optimizer. This paper asks how much the programming language matters for that work. One problem, a swirl coaxial injector delivering 150 g/s of LOX/RP-1 at 5 barg, is optimized with the genetic algorithm NSGA-II in five languages and six versions: Python with NumPy, Python compiled by Numba, Julia, C++, Rust, and Go. The five compiled versions share one algorithm, data layout, and random-number stream, and they return the same Pareto front for all 20 seeds tested. A search of 180,600 designs takes a median of 0.61 s in C++, 0.77 s in Rust, 0.81 s in Numba, 0.85 s in Julia, 1.07 s in Go, and 3.37 s in NumPy on one core. The slowest compiled version is thus only 1.7 times slower than the fastest. Start-up reverses the order for short jobs: a first search costs 11.5 s in Numba and 5.0 s in Julia because of compilation. Tuning the NumPy code gained more than switching between any two compiled languages. For physics models that take a millisecond or more, the choice of optimizer language changes the run time by less than 1\%.
+\end{list}
+
+\section*{Nomenclature}
+\begin{tabular}{@{}l@{\hspace{1.2em}=\hspace{0.8em}}l@{\hspace{3em}}l@{\hspace{1.2em}=\hspace{0.8em}}l@{}}
+$A$, $A_e$ & geometric, effective swirl number & $S$ & $\sqrt{1-\varphi}$, gas-core radius ratio\\
+$C_d$ & discharge coefficient & $T_e$ & time of one external evaluation, s\\
+$d_{in}$ & tangential hole diameter, m & $T_o$ & optimizer time per design, s\\
+$K$ & $\Delta p/\dot m^2$ & $t$ & film thickness, m\\
+$\dot m$ & mass flow rate, kg/s & $\alpha$ & spray half-angle\\
+$N_e$, $n$ & number of elements, of tangential holes & $\Delta p$ & injector pressure drop, Pa\\
+$O/F$ & oxidizer-to-fuel mass ratio & $\mu$, $\sigma$ & viscosity, Pa$\cdot$s; surface tension, N/m\\
+$R_{in}$ & swirl arm, axis to hole centerline, m & $\rho$, $\rho_g$ & liquid, chamber gas density, kg/m$^3$\\
+$r_{in}$, $r_n$ & inlet-hole, nozzle radius, m & $\varphi$ & filling coefficient\\
+\end{tabular}
+
+\section{Introduction}
+\textsc{Injector} design is a trade. Fine atomization raises combustion efficiency but costs feed pressure and demands small, accurate holes. Multiobjective optimization makes the trade visible, and injector studies have used it for more than two decades \cite{tucker,vaid,goel,cha}. Genetic algorithms such as NSGA-II \cite{nsga2} are popular for this because they need no gradients and accept integer variables. They also call the physics model many thousands of times, so engineers ask whether the code should be written in a faster language than Python.
+
+The candidates differ in design. NumPy \cite{numpy} runs array operations in compiled libraries under interpreted Python. Numba \cite{numba} compiles selected Python functions at run time. Julia \cite{julia} compiles every function when it is first called. C++ \cite{cpp} and Rust \cite{matsakis,rustbelt} are compiled ahead of time, and Rust also checks memory and thread safety during compilation. Go \cite{go} is compiled ahead of time, with a garbage collector and a compiler built for fast compilation. Numba, Julia, and Rust all generate machine code through LLVM \cite{llvm}.
+
+Published comparisons agree on the broad picture. Diehl et al.\ solved the one-dimensional heat equation in ten languages and frameworks. C++ and Rust were among the faster codes, Go and Julia were intermediate, and Python was slowest even with NumPy \cite{diehl}. Godoy et al.\ multiplied dense matrices on an AMD processor in double precision. Julia reached 0.91 of the speed of the C reference, and Numba 0.55 \cite{godoy}. Lin and McIntosh-Smith found Julia on par with, or slightly behind, established parallel frameworks \cite{lin}. Eschle et al.\ reviewed the case for Julia in high-energy physics \cite{eschle}. Other studies place Rust close to C++ and Fortran \cite{npb,veytsman} and compare it with Python tools \cite{harding}. Closest to the present work, Licona-Luque et al.\ timed a genetic algorithm on a test function. It took 0.72 s in C++, 0.77 s in Rust, 1.07 s in Julia (including start-up), 2.69 s in Go, and 109 s in interpreted Python \cite{licona}.
+
+Two gaps remain. The genetic algorithm in Ref.~\cite{licona} minimized a polynomial, whereas a rocket model also needs roots, powers, and iteration. It was also compared with interpreted Python, not with NumPy or Numba, which an engineer would use. An earlier paper by the present authors compared Python and Rust on the injector problem used here \cite{paper1}. This paper extends it to five languages and corrects its Python baseline, which was poorly tuned (Sec.~V.F). It asks:
+\begin{enumerate}
+\item Do all versions return the same physics and the same designs?
+\item How do they compare in speed, start-up, scaling, memory, and code size?
+\item Which language suits which rocket design task?
+\end{enumerate}
+
+\section{Injector Problem}
+\subsection{Element and Operating Point}
+Figure~\ref{fig:element} shows the element. Oxidizer enters a vortex chamber through tangential holes, spins, and leaves as a thin film around a gas core. Fuel does the same in an outer swirler, and the recessed post lets the two films meet inside the element. Such elements are common in rocket engines \cite{bazarovyang,bazarov,huzel}. The propellants, mixture ratio ($O/F=2.3$), and gas properties are assumptions made for this study. The liquid densities are 1134 kg/m$^3$ (LOX) and 806 kg/m$^3$ (RP-1), and the chamber gas density is 0.493 kg/m$^3$.
+
+\begin{figure}[!htb]\centering
+\includegraphics[width=0.9\linewidth]{figures/fig1_element.png}
+\caption{Swirl coaxial element: a) axial section and b) oxidizer swirler seen along the axis. Radii are those of the compiled-code design in Table~\ref{tab:design}; axial lengths are illustrative.}\label{fig:element}
+\end{figure}
+
+\subsection{Physics Model}
+The flow in each swirler follows from conservation of mass, angular momentum, and energy, closed by the principle of maximum flow \cite{bazarov,lefebvre}. A single group $A$ sets the share $\varphi$ of the nozzle that liquid fills, and $\varphi$ sets the discharge coefficient:
+\begin{equation} A=\frac{R_{in}r_n}{n\,r_{in}^2}=\frac{\sqrt2\,(1-\varphi)}{\varphi^{3/2}},\qquad C_d=\varphi\sqrt{\frac{\varphi}{2-\varphi}} \label{eq:swirl}\end{equation}
+Wall friction lowers the swirl. Kliachko's correction replaces $A$ with $A_e$ \cite{bazarov}, where $\lambda=0.3164\,Re^{-0.25}$ and $Re=4\dot m/(\pi\mu\sqrt n\,d_{in})$:
+\begin{equation} A_e=\frac{R_{in}r_n}{n r_{in}^2+\tfrac{\lambda}{2}R_{in}(R_{in}-r_n)},\qquad
+\Delta p=\frac{\dot m^2}{2\rho}\left[\frac{1}{(C_d\pi r_n^2)^2}+\frac{0.5}{(n\pi r_{in}^2)^2}\right] \label{eq:dp}\end{equation}
+The second bracketed term is the loss in the inlet holes. The film thickness is $t=r_n(1-S)$, and the half-angle follows from $\tan\alpha=2C_dA_e/\sqrt{(1+S)^2-4C_d^2A_e^2}$. The Sauter mean diameter (SMD) comes from the pressure-swirl correlation of Wang and Lefebvre \cite{wang}:
+\begin{equation} \mathrm{SMD}=4.52\left(\frac{\sigma\mu^2}{\rho_g\Delta p^2}\right)^{0.25}(t\cos\alpha)^{0.25}+0.39\left(\frac{\sigma\rho}{\rho_g\Delta p}\right)^{0.25}(t\cos\alpha)^{0.75} \label{eq:smd}\end{equation}
+Drilling errors of $\pm0.03$ mm on the bore, holes, and swirl arm shift the flow of each element. Their root-sum-square effect on the element mixture ratio, at fixed $\Delta p$, is the $O/F$ error.
+
+Equation~(\ref{eq:swirl}) must be inverted for $\varphi$ 14 times per design: twice for the nominal flows and 12 times for the tolerance study. With $y=\sqrt\varphi$ it becomes a cubic,
+\begin{equation} A_e\,y^3+\sqrt2\,y^2-\sqrt2=0 \label{eq:cubic}\end{equation}
+which Newton's method solves from $y=1$ in a few steps. This loop, with its early exit, is the core of the physics model.
+
+\subsection{Optimization Problem}
+The optimizer minimizes the combined SMD, the larger pressure drop, and the $O/F$ error. The nine variables are $N_e$ and, for each circuit, the bore, hole diameter, hole count, and swirl arm, all on a manufacturing grid with about $5\times10^{14}$ combinations. Sixteen constraints cover pressure drop (20--60\% of chamber pressure), spray angle, clearances, hole spacing, swirl-arm length, recess, and fit within the chamber. Each candidate receives its exact share of the 150 g/s, so every design meets the flow. Only 5 of 20,000 random designs satisfied all constraints.
+
+NSGA-II ranks designs by nondominated sorting and crowding distance \cite{nsga2}, places feasible designs ahead of infeasible ones \cite{deb2000}, and creates offspring by simulated binary crossover \cite{sbx} and polynomial mutation. One added operator changes $N_e$ and rescales all lengths to keep velocities nearly constant. A search uses a population of 200, 300 generations, and three restarts merged into one front: $3\times200\times301=180{,}600$ evaluations.
+
+\section{Implementations}
+\subsection{Rules for a Fair Comparison}
+The compiled versions follow the same steps in the same order. They share these features:
+\begin{itemize}
+\item the same xoshiro256++ random-number generator \cite{vigna}, seeded in the same way, so each search visits the same designs;
+\item the same flat arrays, with one preallocated table for the dominance sort;
+\item the standard library only, with stable library sorts;
+\item one integer key per design, used to remove duplicates;
+\item double precision, with no reordering of arithmetic \cite{goldberg}. C++ was compiled without fused multiply-add instructions, and the Go code blocks them explicitly.
+\end{itemize}
+NumPy cannot follow these rules, since its speed comes from whole-array operations. It uses the same physics and algorithm but evaluates all designs at once and draws random numbers in blocks. Its searches therefore differ in detail and can be compared only statistically.
+
+Each version received a similar tuning effort: profiling, then removal of the main bottleneck. Default safety features stayed on, so Rust, Julia, and Go check array bounds, while C++ and Numba do not. Table~\ref{tab:tools} lists the tools, and Fig.~\ref{fig:code} shows the Newton loop in each compiled version.
+
+\begin{table}[!htb]\centering\small
+\caption{Versions, build settings, and properties}\label{tab:tools}
+\begin{tabular}{llllc}\toprule
+Version & Tool & Compilation & Main settings & Bounds checks\\\midrule
+C++ & GCC 13.3.0 & ahead of time & \texttt{-O3 -march=native -ffp-contract=off} & no\\
+Rust & rustc 1.97.0 & ahead of time & \texttt{opt-level=3}, \texttt{target-cpu=native} & yes\\
+Go & Go 1.27.5 & ahead of time & default, \texttt{GOAMD64=v3} & yes\\
+Julia & Julia 1.13.4 (conda-forge) & at run time & \texttt{-O3} & yes\\
+Numba & Numba 0.68.1, Python 3.13.18 & at run time & \texttt{@njit} & no\\
+NumPy & NumPy 2.5.3, Python 3.13.18 & interpreted & one library thread & yes\\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htb]
+\begin{minipage}[t]{0.485\linewidth}
+\begin{lstlisting}
+// C++
+inline double fill_from_a(double a) {
+  double y = 1.0;
+  for (int i = 0; i < 60; ++i) {
+    const double step =
+      (y*y*(a*y + SQRT2) - SQRT2)
+      / (y*(3.0*a*y + 2.0*SQRT2));
+    y -= step;
+    if (std::abs(step) < 1e-14) break;
+  }
+  return y * y;
+}
+\end{lstlisting}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.485\linewidth}
+\begin{lstlisting}
+// Rust
+fn fill_from_a(a: f64) -> f64 {
+  let mut y = 1.0;
+  for _ in 0..60 {
+    let step =
+      (y*y*(a*y + SQRT_2) - SQRT_2)
+      / (y*(3.0*a*y + 2.0*SQRT_2));
+    y -= step;
+    if step.abs() < 1e-14 { break }
+  }
+  y * y
+}
+\end{lstlisting}
+\end{minipage}
+
+\begin{minipage}[t]{0.485\linewidth}
+\begin{lstlisting}
+# Julia
+function fill_from_a(a)
+  y = 1.0
+  for _ in 1:60
+    step = (y*y*(a*y + SQRT2) - SQRT2) /
+           (y*(3.0*a*y + 2.0*SQRT2))
+    y -= step
+    abs(step) < 1e-14 && break
+  end
+  y * y
+end
+\end{lstlisting}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.485\linewidth}
+\begin{lstlisting}
+# Numba
+@njit
+def fill_from_a(a):
+  y = 1.0
+  for _ in range(60):
+    step = ((y*y*(a*y + SQRT2) - SQRT2)
+            / (y*(3.0*a*y + 2.0*SQRT2)))
+    y -= step
+    if abs(step) < 1e-14:
+      break
+  return y * y
+\end{lstlisting}
+\end{minipage}
+
+\begin{lstlisting}
+// Go: float64() around a product forbids fusing it with the following add
+func fillFromA(a float64) float64 {
+  y := 1.0
+  for i := 0; i < 60; i++ {
+    s := (float64(y*y*(float64(a*y)+sqrt2)) - sqrt2) / (y * (float64(3.0*a*y) + 2.0*sqrt2))
+    y -= s
+    if math.Abs(s) < 1e-14 { break }
+  }
+  return y * y
+}
+\end{lstlisting}
+\caption{The Newton solution of Eq.~(\ref{eq:cubic}) in the five compiled versions.}\label{fig:code}
+\end{figure}
+
+\subsection{Test Procedure}
+All runs used one virtual machine with two virtual Intel Xeon cores at 2.10 GHz. The main test had ten blocks. In each block the six versions ran in random order, with four searches per process. The first search was discarded, which removes run-time compilation and leaves 30 timings per version. Ratios between versions were computed within blocks, which cancels slow drift of the machine. They are reported as medians with 95\% bootstrap intervals. Start-up was tested separately by timing whole processes that run one search. Figures were drawn with Matplotlib \cite{mpl}.
+
+\section{Agreement Between Versions}
+All six versions evaluated the same 20,444 designs. Figure~\ref{fig:agree} shows the $O/F$ error, the quantity with the largest differences. Rust and Numba reproduce the C++ result bit for bit. Julia and Go differ in the last digit for some designs because they use their own mathematical functions, and the largest relative difference in any objective is $1.5\times10^{-15}$. NumPy groups some operations differently and differs by at most $2.5\times10^{-14}$. All versions agree on which designs are feasible.
+
+\begin{figure}[!htb]\centering
+\includegraphics[width=0.93\linewidth]{figures/fig3_agreement.png}
+\caption{One-to-one comparison of each version with C++ on 20,444 identical designs. Upper row: $O/F$ error; lower row: relative difference, with double-precision machine epsilon dashed.}\label{fig:agree}
+\end{figure}
+
+The searches also agree. For all 20 seeds tested, the five compiled versions return the same Pareto front, design for design. Timing differences between them therefore reflect only how fast they do identical work. NumPy follows a different random path but reaches fronts of the same quality. Its mean hypervolume \cite{zitzler} over the 20 seeds is $1.0651\pm0.0045$, against $1.0652\pm0.0053$ for the compiled versions (Mann--Whitney $p=0.88$).
+
+Table~\ref{tab:design} lists the compromise design for seed 1, chosen by weighted distance to the best value of each objective. Both searches select four elements with similar dimensions.
+
+\begin{table}[!htb]\centering\small
+\caption{Compromise injector design (seed 1, four elements, 150 g/s)}\label{tab:design}
+\begin{tabular}{lcccc}\toprule
+& \multicolumn{2}{c}{Five compiled versions} & \multicolumn{2}{c}{NumPy}\\\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Quantity, per element & Oxidizer & Fuel & Oxidizer & Fuel\\\midrule
+Nozzle bore, mm & 2.25 & 4.55 & 2.25 & 4.60\\
+Tangential holes, mm & $3\times1.65$ & $3\times0.70$ & $3\times1.75$ & $3\times0.70$\\
+Swirl arm, mm & 3.05 & 6.35 & 3.05 & 6.80\\\midrule
+Combined SMD, $\mu$m & \multicolumn{2}{c}{82} & \multicolumn{2}{c}{87}\\
+Larger pressure drop, bar & \multicolumn{2}{c}{1.79} & \multicolumn{2}{c}{1.55}\\
+$O/F$ error, \% & \multicolumn{2}{c}{5.8} & \multicolumn{2}{c}{5.5}\\\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Compute Results}
+\subsection{Speed After Start-Up}
+Table~\ref{tab:compute} and Fig.~\ref{fig:time} give the main result. C++ is fastest at 0.61 s. Rust, Numba, and Julia form a close group, 1.2 to 1.3 times slower. Their order is not firmly established: the ratio of Numba to Rust is 1.02 (0.94--1.09), and that of Julia to Rust is 1.06 (1.00--1.09). Go is 1.7 times slower than C++. NumPy is 5.2 times slower than C++ and 3.2 to 4.3 times slower than the other compiled versions.
+
+\begin{table}[!htb]\centering\small
+\caption{Compute results for one search of 180,600 designs (one core unless noted)}\label{tab:compute}
+\begin{tabular}{lcccccc}\toprule
+Quantity & C++ & Rust & Numba & Julia & Go & NumPy\\\midrule
+Median search time, s & 0.61 & 0.77 & 0.81 & 0.85 & 1.07 & 3.37\\
+Ratio to C++$^a$ & 1 & 1.25 & 1.24 & 1.32 & 1.68 & 5.22\\
+\quad 95\% interval & --- & 1.20--1.30 & 1.19--1.37 & 1.26--1.37 & 1.62--1.79 & 4.87--5.69\\
+Physics, $\mu$s per design & 1.4 & 1.7 & 1.8 & 1.9 & 2.2 & 8.3\\
+Optimizer $T_o$, $\mu$s per design & 2.0 & 2.6 & 2.7 & 2.8 & 3.8 & 10.4\\
+Search time on two cores, s & 0.51 & 0.62 & 0.63 & 0.61 & 0.76 & 2.18\\\midrule
+Build time, s & 2.8 & 1.8 & --- & --- & 0.3 & ---\\
+First search in a new process, s & 0.62 & 0.78 & 11.5 (1.8)$^b$ & 5.0 & 1.07 & 3.5\\
+Peak memory, MB & 7 & 5 & 253 & 373 & 7 & 42\\
+Lines of code & 324 & 347 & 335 & 315 & 497 & 271\\\bottomrule
+\multicolumn{7}{l}{\footnotesize $^a$ Median of ratios within blocks, so it differs slightly from the ratio of the medians.}\\
+\multicolumn{7}{l}{\footnotesize $^b$ With compiled code cached on disk from an earlier run.}
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htb]\centering
+\includegraphics[width=0.93\linewidth]{figures/fig4_time.png}
+\caption{Search time after start-up: a) 30 repeats per version, with medians as bars (logarithmic scale); b) median time by step.}\label{fig:time}
+\end{figure}
+
+Sorting and selection take more time than the physics in every version (Fig.~\ref{fig:time}b). For Go, this step accounts for most of the gap to C++: it is 1.9 times slower, against 1.6 times for the physics. For NumPy, the physics has the larger gap, at 6.0 times. A likely reason is that all designs wait for the slowest Newton solution, and that every array operation passes through memory.
+
+The order matches that of Licona-Luque et al.\ \cite{licona}, but the spread among compiled languages is smaller. Their Go code was 3.7 times slower than C++, against 1.7 here. Their Python code was about 150 times slower because it was interpreted line by line. The factor of 5 for NumPy is the relevant one for engineers who already write array code.
+
+\subsection{Start-Up}
+A design session is often one search, not a hundred. Numba spends about 10.7 s on compilation and imports before its first search, and Julia about 4.1 s. Storing Numba's compiled code on disk cuts the first search from 11.5 to 1.8 s on later runs. Figure~\ref{fig:startup}a adds build time, start-up, and search time. For a single search from source code, Go is quickest at 1.4 s, followed by Rust at 2.6 s. Numba overtakes NumPy after five searches and Julia after two. C++ has the lowest total from about seven searches onward.
+
+\begin{figure}[!htb]\centering
+\includegraphics[width=0.97\linewidth]{figures/fig5_startup.png}
+\caption{a) Total time from source code, including build and start-up, against number of searches; b) time of one restart against population (median, minimum to maximum).}\label{fig:startup}
+\end{figure}
+
+\subsection{Scaling}
+Figure~\ref{fig:startup}b varies the population from 50 to 1600. The all-pairs dominance test costs $O(MN^2)$ for $M$ objectives and $N$ designs, and its share grows with $N$. NumPy is about 18 times slower than C++ at a population of 50, where the cost of many calls on small arrays probably dominates. At 1600 it is only 2.9 times slower. Large populations suit array code. For all versions, a sorting method with lower complexity \cite{jensen} would help more than a change of language at that size.
+
+\subsection{Two Cores}
+The three restarts are independent. On two cores they need two rounds, so the ideal gain is 1.5. The measured gains are 1.2 to 1.5. All five compiled versions share memory between threads, and NumPy uses two processes. Rust is the only language here whose compiler rejects data races. This test is too small to rank the languages for parallel work.
+
+\subsection{Compiler and Build Settings}
+Part of the difference between languages is really a difference between compilers (Fig.~\ref{fig:settings}a). C++ built with Clang, which shares the LLVM back end with Rust, is 1.09 (1.01--1.19) times slower than with GCC. Against that build, Rust is 1.13 (0.98--1.23) times slower, so no clear gap remains.
+
+Relaxed arithmetic (\texttt{-ffast-math}) makes C++ 1.3 times faster, the largest effect of any setting. It also lets the compiler reorder operations and assume that no infinities occur. In a check of ten seeds, one search then ended on a different front. The same happened with fused multiply-add, which GCC enables by default for this processor. Neither result is wrong, but a design study that must be repeatable should fix these settings. Building for a generic processor slowed Rust and Go by 6--8\% and did not slow C++. Removing Julia's bounds checks saved about 8\%.
+
+\begin{figure}[!htb]\centering
+\includegraphics[width=0.97\linewidth]{figures/fig6_settings.png}
+\caption{a) Effect of build settings on search time, relative to the standard build of the same language (median and 95\% interval); b) search time against lines of code, without blanks and comments.}\label{fig:settings}
+\end{figure}
+
+\subsection{Tuning Against Language}
+Three findings during tuning changed run time as much as the choice of language:
+\begin{itemize}
+\item \textit{NumPy.} The earlier paper reported 8.25 s for its Python code \cite{paper1}. Comparing objectives one at a time, instead of through three-dimensional arrays, and replacing row-wise duplicate removal with integer keys cut this to 3.37 s. The advantage of Rust over Python therefore falls from the 7.9 reported there to 4.3 (4.1--4.5).
+\item \textit{Numba.} Writing the dominance test as one chained logical expression, instead of copying the six values first, raised the search time from about 0.8 to 4.0 s.
+\item \textit{Go.} Splitting the dominance test into two small functions let the compiler insert it inline and saved about 15\%.
+\end{itemize}
+Moving from the fastest to the slowest compiled language costs a factor of 1.7. Tuning NumPy gained a factor of 2.4, and one unlucky line in Numba cost a factor of 5.
+
+\section{Discussion}
+\subsection{When the Language Matters}
+Suppose an external physics model takes $T_e$ per design and only the optimizer is moved from NumPy to C++. The gain is
+\begin{equation} G=\frac{T_e+10.4\ \mu\mathrm{s}}{T_e+2.0\ \mu\mathrm{s}} \label{eq:gain}\end{equation}
+which is Amdahl's law \cite{amdahl}. For $T_e=100\ \mu$s the gain is 1.08, and for 1 ms it is 1.008. With an equilibrium-chemistry or cooling model that takes milliseconds, the optimizer language is irrelevant. With computational fluid dynamics, surrogate models \cite{goel} are the way to save time. The language matters only when the physics itself costs microseconds, as in swirl theory, isentropic nozzle flow, or cycle balances.
+
+\subsection{Choosing a Language}
+Table~\ref{tab:choice} turns the results into recommendations. They combine the measurements with the authors' judgment of each language's strengths.
+
+\begin{table}[!htb]\centering\small
+\caption{Suggested choice by task}\label{tab:choice}
+\begin{tabular}{p{2.35in}p{0.7in}p{2.9in}}\toprule
+Task & Suggested & Reason\\\midrule
+Trying ideas, plotting, a few searches & NumPy & Shortest code, no compilation; 3.5 s per search is acceptable\\
+Existing Python model, many searches & Numba & 4.2 times faster than NumPy without leaving Python; cache the compiled code\\
+New numerical project, interactive use & Julia & Compiled speed with short code; start-up of about 4 s per session\\
+Largest sweeps, link to existing solvers & C++ & Fastest here; no safety checks\\
+Long-lived tools, parallel or safety-critical code & Rust & Near C++ speed, with memory and thread checks at compile time\\
+Design services and automation around a model & Go & Fastest build and first result; 1.7 times slower than C++ in the search\\\bottomrule
+\end{tabular}
+\end{table}
+
+For the injector, the practical advice is simple. Start in NumPy, tune it, and measure. If sweeps over chamber pressure, mixture ratio, and throttle then take too long, Numba gives most of the available speed for the least change. A rewrite in C++ or Rust is justified when the tool will be used for years or must run outside Python.
+
+\subsection{Limitations}
+\begin{enumerate}
+\item \textit{One problem and one machine.} Timings come from a shared virtual machine with two cores, and repeats varied by up to a factor of 1.7. Ratios will differ on other processors.
+\item \textit{One set of programs.} The codes were written by one author, with similar but not identical effort. Experts in each language could improve them.
+\item \textit{Unusual constraints on the compiled codes.} Shared data layout and strict arithmetic make the comparison fair, but they may not be the natural style of each language. Numba also has no library sort with a custom ordering, so it uses two passes.
+\item \textit{Not tested.} Graphics processors, vector libraries, pure interpreted Python, and energy use were outside the scope.
+\item \textit{Unvalidated physics.} Equation~(\ref{eq:smd}) was derived for single nozzles, and the model omits the interaction of the two films, which can lower the discharge coefficient of the outer swirler by up to roughly 10\% \cite{ahn}. The design in Table~\ref{tab:design} needs cold-flow tests before use.
+\end{enumerate}
+
+\section{Conclusion}
+The same injector optimization was written in Python with NumPy, Numba, Julia, C++, Rust, and Go. All versions agree on the physics to within $2.5\times10^{-14}$, and the five compiled versions return identical Pareto fronts for 20 seeds.
+
+After start-up, C++ is fastest. Rust, Numba, and Julia follow within a factor of 1.3, Go within 1.7, and tuned NumPy within about 5. For a single search, start-up matters more than speed: Go and Rust deliver first from source code, while Numba and Julia pay several seconds for compilation. Choice of compiler explains part of the gap between C++ and Rust, and tuning changed run times more than the choice among compiled languages.
+
+For rocket design, language choice matters when the physics takes microseconds and the sweep is large. Otherwise, a well-tuned Python code is sufficient. The next step for the injector is a cold-flow test of one element to calibrate the discharge coefficients, since errors in the physics model now far exceed any difference between languages.
+
+\section*{Acknowledgments}
+Claude is an artificial intelligence model developed by Anthropic. It wrote the codes, ran the benchmarks, and drafted this manuscript at the direction of Kiran Purohit, who is responsible for its content.
+
+\begin{thebibliography}{99}\small\setlength{\itemsep}{1pt}
+\bibitem{tucker} Tucker, P. K., Shyy, W., and Vaidyanathan, R., ``An Optimization-Based Approach to Injector Element Design,'' AIAA Paper 2000-3220, 2000. \url{https://doi.org/10.2514/6.2000-3220}
+\bibitem{vaid} Vaidyanathan, R., Tucker, K., Papila, N., and Shyy, W., ``CFD-Based Design Optimization for Single Element Rocket Injector,'' AIAA Paper 2003-296, 2003. \url{https://doi.org/10.2514/6.2003-296}
+\bibitem{goel} Goel, T., Vaidyanathan, R., Haftka, R. T., Shyy, W., Queipo, N. V., and Tucker, K., ``Response Surface Approximation of Pareto Optimal Front in Multi-Objective Optimization,'' \textit{Computer Methods in Applied Mechanics and Engineering}, Vol. 196, Nos. 4--6, 2007, pp. 879--893. \url{https://doi.org/10.1016/j.cma.2006.07.010}
+\bibitem{cha} Cha, J., Andersson, E., and Bohlin, A., ``A Numerical Approach to Optimize the Design of a Pintle Injector for LOX/GCH4 Liquid-Propellant Rocket Engine,'' \textit{Aerospace}, Vol. 10, No. 7, 2023, Paper 582. \url{https://doi.org/10.3390/aerospace10070582}
+\bibitem{nsga2} Deb, K., Pratap, A., Agarwal, S., and Meyarivan, T., ``A Fast and Elitist Multiobjective Genetic Algorithm: NSGA-II,'' \textit{IEEE Transactions on Evolutionary Computation}, Vol. 6, No. 2, 2002, pp. 182--197. \url{https://doi.org/10.1109/4235.996017}
+\bibitem{numpy} Harris, C. R., Millman, K. J., van der Walt, S. J., et al., ``Array Programming with NumPy,'' \textit{Nature}, Vol. 585, No. 7825, 2020, pp. 357--362. \url{https://doi.org/10.1038/s41586-020-2649-2}
+\bibitem{numba} Lam, S. K., Pitrou, A., and Seibert, S., ``Numba: A LLVM-Based Python JIT Compiler,'' \textit{Proceedings of the Second Workshop on the LLVM Compiler Infrastructure in HPC}, 2015, pp. 1--6. \url{https://doi.org/10.1145/2833157.2833162}
+\bibitem{julia} Bezanson, J., Edelman, A., Karpinski, S., and Shah, V. B., ``Julia: A Fresh Approach to Numerical Computing,'' \textit{SIAM Review}, Vol. 59, No. 1, 2017, pp. 65--98. \url{https://doi.org/10.1137/141000671}
+\bibitem{cpp} Stroustrup, B., ``Thriving in a Crowded and Changing World: C++ 2006--2020,'' \textit{Proceedings of the ACM on Programming Languages}, Vol. 4, No. HOPL, 2020, pp. 1--168. \url{https://doi.org/10.1145/3386320}
+\bibitem{matsakis} Matsakis, N. D., and Klock, F. S., ``The Rust Language,'' \textit{ACM SIGAda Ada Letters}, Vol. 34, No. 3, 2014, pp. 103--104. \url{https://doi.org/10.1145/2692956.2663188}
+\bibitem{rustbelt} Jung, R., Jourdan, J.-H., Krebbers, R., and Dreyer, D., ``RustBelt: Securing the Foundations of the Rust Programming Language,'' \textit{Proceedings of the ACM on Programming Languages}, Vol. 2, No. POPL, 2018, pp. 1--34. \url{https://doi.org/10.1145/3158154}
+\bibitem{go} Cox, R., Griesemer, R., Pike, R., Taylor, I. L., and Thompson, K., ``The Go Programming Language and Environment,'' \textit{Communications of the ACM}, Vol. 65, No. 5, 2022, pp. 70--78. \url{https://doi.org/10.1145/3488716}
+\bibitem{llvm} Lattner, C., and Adve, V., ``LLVM: A Compilation Framework for Lifelong Program Analysis \& Transformation,'' \textit{International Symposium on Code Generation and Optimization}, 2004, pp. 75--86. \url{https://doi.org/10.1109/CGO.2004.1281665}
+\bibitem{diehl} Diehl, P., Morris, M., Brandt, S. R., Gupta, N., and Kaiser, H., ``Benchmarking the Parallel 1D Heat Equation Solver in Chapel, Charm++, C++, HPX, Go, Julia, Python, Rust, Swift, and Java,'' \textit{Lecture Notes in Computer Science}, Springer, 2024, pp. 127--138. \url{https://doi.org/10.1007/978-3-031-48803-0\_11}
+\bibitem{godoy} Godoy, W. F., Valero-Lara, P., Dettling, T. E., et al., ``Evaluating Performance and Portability of High-Level Programming Models: Julia, Python/Numba, and Kokkos on Exascale Nodes,'' \textit{2023 IEEE International Parallel and Distributed Processing Symposium Workshops}, 2023, pp. 373--382. \url{https://doi.org/10.1109/IPDPSW59300.2023.00068}
+\bibitem{lin} Lin, W.-C., and McIntosh-Smith, S., ``Comparing Julia to Performance Portable Parallel Programming Models for HPC,'' \textit{2021 International Workshop on Performance Modeling, Benchmarking and Simulation of High Performance Computer Systems}, 2021, pp. 94--105. \url{https://doi.org/10.1109/PMBS54543.2021.00016}
+\bibitem{eschle} Eschle, J., G\'al, T., Giordano, M., et al., ``Potential of the Julia Programming Language for High Energy Physics Computing,'' \textit{Computing and Software for Big Science}, Vol. 7, No. 1, 2023, Paper 10. \url{https://doi.org/10.1007/s41781-023-00104-x}
+\bibitem{npb} Martins, E. M., Fa\'e, L. G., Hoffmann, R. B., Bianchessi, L. S., and Griebler, D., ``NPB-Rust: NAS Parallel Benchmarks in Rust,'' arXiv:2502.15536, 2025. \url{https://arxiv.org/abs/2502.15536}
+\bibitem{veytsman} Veytsman, W., Zhai, S., Ding, C., and Sefkow, A. B., ``Rewrite It in Rust: A Computational Physics Case Study,'' arXiv:2410.19146, 2024. \url{https://arxiv.org/abs/2410.19146}
+\bibitem{harding} Harding, K., and Dunlavy, D. M., ``Improving Runtime Performance of Tensor Computations Using Rust from Python,'' arXiv:2510.01495, 2025. \url{https://arxiv.org/abs/2510.01495}
+\bibitem{licona} Licona-Luque, J. P., Bosques-Palomo, B. A., Nieto-Guti\'errez, N., de los R\'ios-Alatorre, G., and Mu\~noz-Ubando, L. A., ``Behind Python: The Languages That Power AI,'' arXiv:2606.18141, 2026. \url{https://arxiv.org/abs/2606.18141}
+\bibitem{paper1} Purohit, K., and Claude, ``Exploring Rust as Computational Language to Work with Optimization Based Algorithms for Rocket Science,'' unpublished manuscript, Dec.\ 2026.
+\bibitem{bazarovyang} Bazarov, V. G., and Yang, V., ``Liquid-Propellant Rocket Engine Injector Dynamics,'' \textit{Journal of Propulsion and Power}, Vol. 14, No. 5, 1998, pp. 797--806. \url{https://doi.org/10.2514/2.5343}
+\bibitem{bazarov} Bazarov, V., Yang, V., and Puri, P., ``Design and Dynamics of Jet and Swirl Injectors,'' \textit{Liquid Rocket Thrust Chambers}, AIAA, 2004, pp. 19--103. \url{https://doi.org/10.2514/5.9781600866760.0019.0103}
+\bibitem{huzel} Huzel, D. K., and Huang, D. H., \textit{Modern Engineering for Design of Liquid-Propellant Rocket Engines}, AIAA, 1992. \url{https://doi.org/10.2514/4.866197}
+\bibitem{lefebvre} Lefebvre, A. H., and McDonell, V. G., \textit{Atomization and Sprays}, 2nd ed., CRC Press, 2017. \url{https://doi.org/10.1201/9781315120911}
+\bibitem{wang} Wang, X. F., and Lefebvre, A. H., ``Mean Drop Sizes from Pressure-Swirl Nozzles,'' \textit{Journal of Propulsion and Power}, Vol. 3, No. 1, 1987, pp. 11--18. \url{https://doi.org/10.2514/3.22946}
+\bibitem{deb2000} Deb, K., ``An Efficient Constraint Handling Method for Genetic Algorithms,'' \textit{Computer Methods in Applied Mechanics and Engineering}, Vol. 186, Nos. 2--4, 2000, pp. 311--338. \url{https://doi.org/10.1016/S0045-7825(99)00389-8}
+\bibitem{sbx} Deb, K., and Beyer, H.-G., ``Self-Adaptive Genetic Algorithms with Simulated Binary Crossover,'' \textit{Evolutionary Computation}, Vol. 9, No. 2, 2001, pp. 197--221. \url{https://doi.org/10.1162/106365601750190406}
+\bibitem{vigna} Blackman, D., and Vigna, S., ``Scrambled Linear Pseudorandom Number Generators,'' \textit{ACM Transactions on Mathematical Software}, Vol. 47, No. 4, 2021, pp. 1--32. \url{https://doi.org/10.1145/3460772}
+\bibitem{goldberg} Goldberg, D., ``What Every Computer Scientist Should Know About Floating-Point Arithmetic,'' \textit{ACM Computing Surveys}, Vol. 23, No. 1, 1991, pp. 5--48. \url{https://doi.org/10.1145/103162.103163}
+\bibitem{mpl} Hunter, J. D., ``Matplotlib: A 2D Graphics Environment,'' \textit{Computing in Science \& Engineering}, Vol. 9, No. 3, 2007, pp. 90--95. \url{https://doi.org/10.1109/MCSE.2007.55}
+\bibitem{zitzler} Zitzler, E., and Thiele, L., ``Multiobjective Evolutionary Algorithms: A Comparative Case Study and the Strength Pareto Approach,'' \textit{IEEE Transactions on Evolutionary Computation}, Vol. 3, No. 4, 1999, pp. 257--271. \url{https://doi.org/10.1109/4235.797969}
+\bibitem{jensen} Jensen, M. T., ``Reducing the Run-Time Complexity of Multiobjective EAs: The NSGA-II and Other Algorithms,'' \textit{IEEE Transactions on Evolutionary Computation}, Vol. 7, No. 5, 2003, pp. 503--515. \url{https://doi.org/10.1109/TEVC.2003.817234}
+\bibitem{amdahl} Amdahl, G. M., ``Validity of the Single Processor Approach to Achieving Large Scale Computing Capabilities,'' \textit{Proceedings of the AFIPS Spring Joint Computer Conference}, 1967, pp. 483--485. \url{https://doi.org/10.1145/1465482.1465560}
+\bibitem{ahn} Ahn, K., and Lee, B. J., ``Experimental Study on the Discharge Coefficient of Bi-Swirl Coaxial Injectors,'' \textit{Journal of Applied Fluid Mechanics}, Vol. 12, No. 5, 2019, pp. 1439--1447. \url{https://doi.org/10.29252/jafm.12.05.29533}
+\end{thebibliography}
+\end{document}
